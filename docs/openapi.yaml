@@ -1,0 +1,211 @@
+openapi: 3.0.3
+info:
+  title: Urja Meter Ops API
+  version: 1.0.0
+  description: >
+    A clean REST API wrapper around the legacy Urja Meter Ops portal.
+    Authentication and session management against the legacy portal happen
+    transparently behind these endpoints — no session cookie handling is
+    required by clients of this API.
+servers:
+  - url: http://localhost:3000/api/v1
+paths:
+  /auth/login:
+    post:
+      summary: Explicitly warm/verify the legacy session
+      description: >
+        Normally unnecessary — every data endpoint logs in automatically on
+        first use and re-authenticates transparently on session expiry.
+        Useful for health checks / credential verification.
+      tags: [auth]
+      responses:
+        '200':
+          description: Legacy session established
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      authenticated: { type: boolean }
+        '502':
+          $ref: '#/components/responses/LegacyAuthFailed'
+
+  /meters:
+    get:
+      summary: List smart meters
+      tags: [meters]
+      responses:
+        '200':
+          description: A list of meters
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Meter' }
+                  _meta: { $ref: '#/components/schemas/ResponseMeta' }
+        '502':
+          $ref: '#/components/responses/LegacyUpstreamError'
+
+  /meters/{id}:
+    get:
+      summary: Get a specific meter's details
+      tags: [meters]
+      parameters:
+        - $ref: '#/components/parameters/MeterId'
+      responses:
+        '200':
+          description: Meter detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object, description: 'Key/value detail fields scraped or fetched from the portal' }
+                  _meta: { $ref: '#/components/schemas/ResponseMeta' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '502':
+          $ref: '#/components/responses/LegacyUpstreamError'
+
+  /meters/{id}/consumption:
+    get:
+      summary: Get consumption history for a meter
+      tags: [meters]
+      parameters:
+        - $ref: '#/components/parameters/MeterId'
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date }
+          description: ISO-8601 start date (inclusive), if the legacy portal supports filtering.
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date }
+          description: ISO-8601 end date (inclusive), if the legacy portal supports filtering.
+      responses:
+        '200':
+          description: Consumption readings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/ConsumptionReading' }
+                  _meta: { $ref: '#/components/schemas/ResponseMeta' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '502':
+          $ref: '#/components/responses/LegacyUpstreamError'
+
+  /hierarchy:
+    get:
+      summary: Get the organized network/org hierarchy (optional extension)
+      tags: [hierarchy]
+      responses:
+        '200':
+          description: Hierarchy tree
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/HierarchyNode' }
+                  _meta: { $ref: '#/components/schemas/ResponseMeta' }
+        '502':
+          $ref: '#/components/responses/LegacyUpstreamError'
+
+components:
+  parameters:
+    MeterId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+      description: The meter identifier as used by the legacy portal.
+
+  responses:
+    BadRequest:
+      description: Invalid request parameters
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    LegacyAuthFailed:
+      description: Could not authenticate with the legacy portal
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    LegacyUpstreamError:
+      description: The legacy portal returned an error or is unreachable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Meter:
+      type: object
+      properties:
+        id: { type: string, nullable: true }
+        meterId: { type: string, nullable: true }
+        serialNumber: { type: string, nullable: true }
+        name: { type: string, nullable: true }
+        location: { type: string, nullable: true }
+        status: { type: string, nullable: true }
+        lastReading: { type: number, nullable: true }
+        lastReadingDate:
+          type: object
+          nullable: true
+          properties:
+            iso: { type: string, format: date-time, nullable: true }
+            raw: { type: string, nullable: true }
+
+    ConsumptionReading:
+      type: object
+      properties:
+        date:
+          type: object
+          nullable: true
+          properties:
+            iso: { type: string, format: date-time, nullable: true }
+            raw: { type: string, nullable: true }
+        reading: { type: number, nullable: true }
+        consumptionKwh: { type: number, nullable: true }
+        cost: { type: number, nullable: true }
+
+    HierarchyNode:
+      type: object
+      properties:
+        label: { type: string, nullable: true }
+        children:
+          type: array
+          items: { $ref: '#/components/schemas/HierarchyNode' }
+
+    ResponseMeta:
+      type: object
+      description: Metadata about how the data was retrieved/parsed.
+      properties:
+        source: { type: string, enum: [json, html] }
+        unparsedRows:
+          type: array
+          items: { type: object }
+          description: Rows the HTML parser could not confidently classify, preserved instead of dropped.
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            detail: { type: string }
